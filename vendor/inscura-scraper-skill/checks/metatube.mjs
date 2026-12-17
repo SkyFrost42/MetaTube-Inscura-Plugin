@@ -23,12 +23,10 @@ const recommendedControls = {
     fallback: { type: "boolean", default: true },
     detailMode: { type: "select", default: "full", options: ["full", "lazy"] },
     includeImages: { type: "boolean", default: true },
-    imageMode: { type: "select", default: "proxy", options: ["direct", "proxy"] },
+    imageMode: { type: "select", default: "direct", options: ["direct", "proxy"] },
     includePreviewImages: { type: "boolean", default: true },
     maxPreviewImages: { type: "number", default: 20, min: 0, max: 100 },
     previewVideoMode: { type: "select", default: "auto", options: ["auto", "hls", "mp4", "off"] },
-    includeReviews: { type: "boolean", default: false },
-    maxReviews: { type: "number", default: 5, min: 0, max: 50 },
     includeActorExtendedFields: { type: "boolean", default: true },
     includeCustomFields: { type: "boolean", default: true },
     requestTimeout: { type: "number", default: 30, min: 5, max: 180 }
@@ -75,13 +73,19 @@ test("MetaTube validates and has self-contained five-language settings and field
             assert.ok(languages.every((lang) => typeof labels[lang] === "string" && labels[lang].trim()));
         }
     }
-    for (const [capability, fields] of Object.entries(manifest.scrapeFields)) {
-        for (const provider of manifest.providers[capability]) assert.ok(fields.some((f) => f.provider === provider.id));
-        for (const field of fields) {
-            assert.ok(languages.every((lang) => field.label[lang]));
-            assert.equal(typeof field.translatable, "boolean");
-            if (["metatube_id", "metatube_provider", "duration_minutes", "homepage", "thumb_url", "cover_url", "preview_video_hls_url", "review_count", "code", "rating", "releaseDate", "birthday", "debutDate", "height", "measurements", "blood_type", "cup_size", "avatar", "photos", "portraitCover", "backdrop", "previewVideo"].includes(field.key)) assert.equal(field.translatable, false);
-            if (["title", "description", "cast", "crew", "roles", "genres", "reviews", "hobby", "actor_aliases"].includes(field.key)) assert.equal(field.translatable, true);
+    assert.equal(manifest.scrapeFields, undefined, "legacy declarations override customFieldPresets");
+    for (const capability of manifest.capabilities) {
+        const fields = manifest.customFieldPresets[capability];
+        for (const provider of manifest.providers[capability]) {
+            assert.ok(languages.every(lang => provider.label[lang]));
+            const keys = provider.translation?.custom ?? [];
+            assert.deepEqual(keys, capability === "media" ? [] : ["metatube_hobby"]);
+            assert.ok(keys.every(key => fields[key] && fields[key].fieldType !== "url"));
+        }
+        for (const [key, field] of Object.entries(fields)) {
+            assert.match(key, /^[a-z][a-z0-9_]*$/);
+            assert.ok(!["rating", "homepage", "blood_type", "cup_size", "hobby", "actor_aliases"].includes(key));
+            assert.ok(languages.every(lang => field.label[lang]));
         }
     }
 });
@@ -112,13 +116,13 @@ test("MetaTube movie and actor methods use current fields, source units and decl
     assert.equal(mediaSearch.length, 1);
     assert.equal(mediaSearch[0].id, "movie-1");
     assert.equal(mediaSearch[0].score, 9);
-    assert.equal(mediaSearch[0].thumbUrl, base + "/v1/images/primary/FANZA/movie-1");
-    const detail = data(await movie({ includeReviews: true, maxReviews: 2 }));
+    assert.equal(mediaSearch[0].thumbUrl, "https://example.org/images/poster-small.png");
+    const detail = data(await movie());
     assert.equal(detail.number, "EXAMPLE-001");
     assert.equal(detail.score, 9);
     assert.equal(detail.releaseDate, "2024-06-15");
-    assert.equal(custom(detail).duration_minutes, "95");
-    assert.equal(custom(detail).review_count, "2");
+    assert.equal(custom(detail).runtime_minutes, "95");
+    assert.equal(custom(detail).fanza_rating, "4.5");
     assert.equal(detail.photos.length, 3);
     assert.equal(detail.cast[0].roles[0].slug, "actor");
     assert.equal(detail.cast[0].providerActorId, undefined);
@@ -133,24 +137,24 @@ test("MetaTube movie and actor methods use current fields, source units and decl
     assert.ok(person.photos.every((url) => typeof url === "string"));
     assert.deepEqual(person.skills, ["Landscape photography"]);
     for (const [capability, value] of [["media", detail], ["actor", person]]) {
-        for (const field of value.customFields ?? []) assert.ok(manifest.scrapeFields[capability].some((f) => f.provider === value.provider && f.kind === "custom" && f.key === field.metaKey && f.fieldType === field.fieldType));
+        for (const field of value.customFields ?? []) assert.equal(manifest.customFieldPresets[capability][field.metaKey].fieldType, field.fieldType);
     }
 });
 
 test("MetaTube installed defaults preserve all available source image categories", async () => {
     // The harness merges manifest defaults just as the host does; do not force images on.
     const search = data(await run("searchMedia", "match", "FANZA"))[0];
-    assert.equal(search.thumbUrl, base + "/v1/images/primary/FANZA/movie-1");
+    assert.equal(search.thumbUrl, "https://example.org/images/poster-small.png");
     const detail = data(await movie());
-    for (const [field, kind] of Object.entries({ thumbUrl: "primary", bigThumbUrl: "primary", coverUrl: "backdrop", bigCoverUrl: "backdrop" })) {
-        assert.equal(detail[field], base + "/v1/images/" + kind + "/FANZA/movie-1", field);
+    for (const [field, file] of Object.entries({ thumbUrl: "poster-small.png", bigThumbUrl: "poster-large.png", coverUrl: "cover-small.png", bigCoverUrl: "cover-large.png" })) {
+        assert.equal(detail[field], "https://example.org/images/" + file, field);
     }
-    assert.deepEqual(detail.photos, [1, 2, 3].map((i) => "https://example.org/images/garden-0" + i + ".png"));
+    assert.deepEqual(detail.photos, [1, 2, 3].map(i => ({ url: "https://example.org/images/garden-0" + i + ".png", type: "still" })));
     assert.equal(custom(detail).thumb_url, "https://example.org/images/poster-small.png");
     assert.equal(custom(detail).cover_url, "https://example.org/images/cover-small.png");
     const personSearch = data(await run("searchActors", "match", "Gfriends"))[0];
     const person = data(await actor());
-    assert.equal(personSearch.avatar, base + "/v1/images/primary/Gfriends/actor-1");
+    assert.equal(personSearch.avatar, "https://example.org/images/actor-01.png");
     assert.equal(person.avatar, personSearch.avatar);
     assert.deepEqual(person.photos, ["https://example.org/images/actor-01.png", "https://example.org/images/actor-02.png"]);
     assert.equal(data(await run("searchMedia", "match", "FANZA", { includeImages: false }))[0].thumbUrl, undefined);
@@ -162,13 +166,14 @@ test("MetaTube preserves real provider identity through native, default and aggr
     assert.equal(native.http.requests.length, 1);
     assert.match(native.http.requests[0], /provider=FANZA/);
     const aggregate = await run("searchMedia", "match", "MetaTube", { movieProviders: ["FANZA", "JavBus", "FANZA"] });
-    assert.deepEqual(data(aggregate).map((v) => [v.provider, v.id]), [["FANZA", "movie-1"], ["JavBus", "movie-1"]]);
+    assert.deepEqual(data(aggregate).map((v) => [v.provider, v.id]), [["MetaTube", "FANZA::movie-1"], ["MetaTube", "JavBus::movie-1"]]);
     assert.equal(aggregate.http.requests.length, 2);
     assert.equal(data(aggregate)[1].score, undefined); // JavBus scale was not verified.
     for (const selection of [[], ["default"], ["default", "JavBus"]]) {
         const result = await run("searchMedia", "match", "MetaTube", { movieProviders: selection });
         assert.ok(result.http.requests.every((request) => !request.includes("provider=")));
-        assert.equal(data(result)[0].provider, "FANZA");
+        assert.equal(data(result)[0].provider, "MetaTube");
+        assert.equal(data(result)[0].id, "FANZA::movie-1");
     }
     for (const selection of [[], ["default"], ["Gfriends", "Gfriends"]]) {
         const result = await run("searchActors", "match", "MetaTube", { actorProviders: selection });
@@ -206,7 +211,7 @@ test("MetaTube image controls change primary URLs and preview counts without lea
     const proxy = data(await movie({ includeImages: true, imageMode: "proxy", apiToken: "synthetic-token-only" }));
     assert.equal(proxy.thumbUrl, base + "/v1/images/primary/FANZA/movie-1");
     assert.equal(proxy.coverUrl, base + "/v1/images/backdrop/FANZA/movie-1");
-    assert.ok(proxy.photos.every((url) => url.startsWith("https://example.org/")));
+    assert.ok(proxy.photos.every(({ url }) => url.startsWith("https://example.org/")));
     assert.ok(!JSON.stringify(proxy).includes("synthetic-token-only"));
     for (const config of [{ includeImages: false }, { includeImages: true, includePreviewImages: false }, { includeImages: true, maxPreviewImages: 0 }]) {
         const result = data(await movie(config));
@@ -223,45 +228,37 @@ test("MetaTube image controls change primary URLs and preview counts without lea
 });
 
 test("MetaTube preview video formats, lazy detail and fallback settings reach the API", async () => {
-    for (const [previewVideoMode, suffix] of [["auto", ".m3u8"], ["hls", ".m3u8"], ["mp4", ".mp4"], ["off", null]]) {
+    for (const [previewVideoMode, suffix] of [["auto", ".mp4"], ["hls", null], ["mp4", ".mp4"], ["off", null]]) {
         const value = data(await movie({ previewVideoMode }));
         if (suffix) assert.ok(value.previewVideoUrl.endsWith(suffix));
-        else { assert.equal(value.previewVideoUrl, undefined); assert.equal(custom(value).preview_video_hls_url, undefined); }
+        else assert.equal(value.previewVideoUrl, undefined);
+        assert.equal(custom(value).preview_video_hls_url, ["auto", "hls"].includes(previewVideoMode) ? "https://example.org/videos/garden-preview.m3u8" : undefined);
     }
-    const lazy = await movie({ detailMode: "lazy", includeReviews: true });
+    const lazy = await movie({ detailMode: "lazy" });
     assert.ok(lazy.http.requests.every((url) => url.endsWith("lazy=true")));
-    const full = await movie({ detailMode: "full", includeReviews: true });
+    const full = await movie({ detailMode: "full" });
     assert.ok(full.http.requests.every((url) => url.endsWith("lazy=false")));
     for (const fallback of [false, true]) assert.ok((await run("searchMedia", "match", "FANZA", { fallback })).http.requests[0].endsWith("fallback=" + fallback));
 });
 
-test("MetaTube reviews, source custom fields and actor extensions have independent switches", async () => {
-    for (const config of [{ includeReviews: false }, { includeReviews: true, maxReviews: 0 }]) {
-        const result = await movie(config);
-        assert.equal(result.http.requests.length, 1);
-        assert.equal(custom(data(result)).reviews, undefined);
-    }
-    for (const count of [1, 2]) {
-        const result = await movie({ includeReviews: true, maxReviews: count, includeCustomFields: false });
-        assert.equal(result.http.requests.length, 2);
-        assert.deepEqual(Object.keys(custom(data(result))).sort(), ["review_count", "reviews"]);
-        assert.equal(custom(data(result)).review_count, String(count));
-    }
+test("MetaTube source custom fields and actor extensions have independent switches", async () => {
     const noSource = data(await movie({ includeCustomFields: false }));
     assert.equal(noSource.customFields, undefined);
     for (const extended of [false, true]) for (const includeCustomFields of [false, true]) {
         const person = data(await actor({ includeActorExtendedFields: extended, includeCustomFields }));
         assert.equal(Boolean(person.height), extended);
         assert.equal(Boolean(person.aliases), extended);
-        assert.equal(Boolean(custom(person).hobby), extended);
-        assert.equal(Boolean(custom(person).actor_aliases), extended);
+        assert.equal(Boolean(custom(person).metatube_hobby), extended);
+        assert.equal(custom(person).actor_aliases, undefined);
+        assert.equal(Boolean(custom(person).metatube_blood_type), extended);
+        assert.equal(Boolean(custom(person).metatube_cup_size), extended);
         assert.equal(Boolean(custom(person).metatube_id), includeCustomFields);
         assert.ok(person.description); // Biography is not disabled with extensions.
     }
 });
 
-test("MetaTube rejects bad settings, suppresses unknown rating scales and does not hide review failure", async (t) => {
-    for (const config of [{ maxPreviewImages: "two", includeImages: true }, { maxReviews: "five" }, { imageMode: "unknown", includeImages: true }, { detailMode: "unknown" }, { previewVideoMode: "unknown" }]) {
+test("MetaTube rejects bad settings and suppresses unknown rating scales", async (t) => {
+    for (const config of [{ maxPreviewImages: "two", includeImages: true }, { imageMode: "unknown", includeImages: true }, { detailMode: "unknown" }, { previewVideoMode: "unknown" }]) {
         await run("getMediaDetail", "movie-1", "FANZA", config, FIXTURES, true);
     }
     const fixture = JSON.parse(fs.readFileSync(FIXTURES, "utf8"));
@@ -272,9 +269,6 @@ test("MetaTube rejects bad settings, suppresses unknown rating scales and does n
         const file = writeJson(path.join(dir, "rating.json"), modified);
         assert.equal(data(await movie({}, file)).score, undefined);
     }
-    for (const row of fixture.requests) if (row.url.includes("/v1/reviews/")) { delete row.json; row.status = 429; row.text = "Synthetic rate limit"; }
-    const file = writeJson(path.join(dir, "review-error.json"), fixture);
-    await run("getMediaDetail", "movie-1", "FANZA", { includeReviews: true }, file, true);
 });
 
 test("MetaTube packaging excludes fixtures and local test defaults", (t) => {

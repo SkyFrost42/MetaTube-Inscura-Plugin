@@ -1,3 +1,17 @@
+# 1.1.0 から 1.2.0 への更新
+
+MetaTube v1.4.1 の 31 件の作品ソースと Gfriends に対応しています。Inscura の `customFieldPresets` を使い、標準項目はアプリに任せます。プラグイン ID とレビュー以外の 14 件の設定キーを維持します。
+
+- 作品の集約検索は `MetaTube` と `提供元::元のID` を組み合わせ、候補を選択・解除できるようにしました。個別検索と人物の ID は従来どおりです。
+- 画像の初期値は `direct` です。保存済みの `proxy` は維持されます。Inscura Server からプライベートアドレスの画像は取得できません。写真は `photos.still`、予告編は MP4、HLS はリンクとして扱います。
+- 収録時間は `runtime_minutes`、提供元ページは `sourceUrl`、別名は `aliases` にまとめます。血液型、カップサイズ、趣味はそれぞれ `metatube_blood_type`、`metatube_cup_size`、`metatube_hobby` を使います。旧項目は移行・削除しません。
+- FANZA、HEYZO、1Pondo の評価は個別の項目に記録し、個人評価には書き込みません。評価は作品の詳細データから取得します。
+- 旧版の `includeReviews` と `maxReviews` は無視します。レビューのリクエストと `reviews`、`review_count` の出力を廃止しました。保存済みの値は変更しません。
+
+[実測内容と項目対応表（簡体字中国語）](METATUBE-1.4.1.md) · [検証状況](../README.md#検証状況)
+
+---
+
 # 1.0.5 から 1.1.0 への更新メモ
 
 ## 確認した問題

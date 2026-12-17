@@ -116,7 +116,7 @@ function credit(value, path) {
 function photo(value, path) {
     if (typeof value === "string") url(value, path);
     else objectCheck(value, path, { url, type: choice("poster", "fanart", "landscape", "banner", "clearart",
-        "clearlogo", "discart", "keyart", "default") }, ["url"]);
+        "clearlogo", "discart", "keyart", "still", "default") }, ["url"]);
 }
 
 function customField(value, path) {

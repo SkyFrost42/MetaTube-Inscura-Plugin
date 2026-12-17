@@ -10,41 +10,36 @@ const manifest = JSON.parse(fs.readFileSync(new URL("manifest.json", root), "utf
 const source = fs.readFileSync(new URL(manifest.entry, root), "utf8");
 const fixtures = JSON.parse(fs.readFileSync(new URL("fixtures/api.json", root), "utf8"));
 
-// FANZA の空レビューをキャッシュすると JSON null になる。欠損や失敗とは区別する。
-test("空のレビューキャッシュだけを空配列として扱い、不正な応答と HTTP エラーは通知する", async () => {
-    for (const scenario of [
-        { body: { data: null }, count: "0" },
-        { body: { data: [] }, count: "0" },
-        { body: {}, error: true },
-        { body: { data: {} }, error: true },
-        { body: { error: "unavailable", data: null }, error: true },
-        { status: 404, body: { data: null }, error: true },
-        { status: 429, body: { data: null }, error: true },
+test("旧版のレビュー設定を無視し、作品情報の取得だけで評価を返す", async () => {
+    const plugin = loadPlugin(source, fileURLToPath(new URL(manifest.entry, root))).exports;
+    const apiUrl = "https://metatube.example.invalid";
+    for (const legacy of [
+        {},
+        { includeReviews: true, maxReviews: 5 },
+        { includeReviews: false, maxReviews: 5 },
+        { includeReviews: true, maxReviews: "invalid" },
     ]) {
-        let calls = 0;
+        const calls = [];
         const ctx = {
-            config: { ...configDefaults(manifest), apiUrl: "https://metatube.example.invalid", includeReviews: true, detailMode: "lazy" },
+            config: { ...configDefaults(manifest), apiUrl, detailMode: "lazy", ...legacy },
             request: {},
             fetch: async (url) => {
-                calls++;
-                if (url.includes("/v1/reviews/")) {
-                    const status = scenario.status ?? 200;
-                    return { ok: status < 400, status, json: async () => scenario.body };
-                }
+                calls.push(url);
                 const fixture = fixtures.requests.find((item) => item.url === url);
                 assert.ok(fixture, `未定義のリクエスト: ${url}`);
                 return { ok: true, status: 200, json: async () => fixture.json };
             },
         };
-        const promise = loadPlugin(source, fileURLToPath(new URL(manifest.entry, root))).exports.getMediaDetail("FANZA", "movie-1", ctx);
-        if (scenario.error) await assert.rejects(promise);
-        else {
-            const result = await promise;
-            checkResult("media", "detail", result, "FANZA");
-            assert.equal(result.customFields.find((field) => field.metaKey === "review_count").value, scenario.count);
-            assert.equal(result.customFields.find((field) => field.metaKey === "reviews"), undefined);
-            assert.equal(result.id, "movie-1");
-        }
-        assert.equal(calls, 2);
+        const result = await plugin.getMediaDetail("FANZA", "movie-1", ctx);
+        checkResult("media", "detail", result, "FANZA");
+        assert.deepEqual(calls, [apiUrl + "/v1/movies/FANZA/movie-1?lazy=true"]);
+        const fields = Object.fromEntries(result.customFields.map(field => [field.metaKey, field.value]));
+        assert.equal(fields.fanza_rating, "4.5");
+        assert.equal(result.score, 9);
+        assert.ok(!("reviews" in fields) && !("review_count" in fields));
     }
+    assert.ok(!manifest.config.some(field => ["includeReviews", "maxReviews"].includes(field.key)));
+    assert.ok(!("reviews" in manifest.customFieldPresets.media));
+    assert.ok(!("review_count" in manifest.customFieldPresets.media));
+    assert.ok(manifest.providers.media.every(source => !source.translation?.custom?.includes("reviews")));
 });
